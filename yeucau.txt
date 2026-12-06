@@ -1,0 +1,10 @@
+Tạo 1 file index.html có các chức năng chính sau đây 
+1. Lấy file dữ liệu excel có chữ tháng 11 làm cố định , dữ liệu này đầu tiên không đổi. 
+2. Cập nhật thông tin qua KPI của Kiot Việt liên tục, theo thông tin file mẫu ,( đây là kiot từ ngày 01/12/2026)
+3. Tạo 1 giao diện để thống kê các nhân viên giao hàng giao được bao nhiêu đơn (trong kỳ được chọn, mặc định là theo thời gian thực, có thể chọn được theo tuần, hoặc từ ngày đến ngày). 
+4. Các nhân viên giao hàng chính là các hàng hoá có chữ bắt đầu là NVGH..., nhiệm vụ là bạn phải lọc ra từ chi tiết các đơn hàng có thêm NVGH, sau đó gán vào tên nhân viên giao hàng để đếm. Có nghĩa là công ty tôi khi đơn hàng được giao sẽ đẩy thêm tên người giao hàng dưới dạng hàng hoá để đếm. 
+5. Trong giao diện phải có chỗ cài đặt nhân sự giao hàng , Tên nhân viên để gán cho hàng hoá NVGH tương ứng , tôi có thể cài đặt trực tiếp lên đó. 
+6. Bạn tự sáng tạo giao diện phù hợp với tên công ty tôi trong các app mà bạn đã từng làm vs tôi đã có đầy đủ.
+Bạn làm trước sau đó tôi sẽ xem và cập nhật từ các phần tiếp theo. 
+7. https://docs.google.com/spreadsheets/d/1Iv4Yk5yn48HGF8MJEP6YPd4g194CB04erBTrml7fUaA/edit?usp=sharing đây là link để tạo cơ sở dữ liệu , đang là trang trắng nên bạn chủ động tương tác và thêm dữ liệu cho hợp lý . 
+8. Làm dạng webapp GAS 

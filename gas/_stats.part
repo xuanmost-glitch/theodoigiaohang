@@ -1,0 +1,137 @@
+/* ============================ THỐNG KÊ =========================== */
+
+function readData_() {
+  var sh = ss_().getSheetByName(SH_DATA);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, H_DATA.length).getValues().map(function (r) {
+    return { key: String(r[0]), src: r[1], hd: String(r[2]), time: String(r[3]), branch: String(r[4]), code: String(r[5]), product: String(r[6]), qty: r[7], status: String(r[8]) };
+  });
+}
+
+function staffMap_() {
+  var cfg = getCfg_(), m = {};
+  readStaff_().forEach(function (s) { m[s.code] = s; });
+  return { map: m, prefix: cfg.NVGH_PREFIX };
+}
+
+function displayName_(row, sm) {
+  var s = sm.map[row.code];
+  if (s && s.name) return s.name;
+  return stripPrefix_(row.product, sm.prefix);
+}
+
+function round2_(x) { return Math.round(x * 100) / 100; }
+
+function countedStatuses_() {
+  return String(getCfg_().COUNT_STATUS).split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(String);
+}
+
+/**
+ * Gom các dòng hàng hoá NVGH thành danh sách ĐƠN HÀNG (1 phần tử = 1 hoá đơn).
+ * staff = danh sách tên nhân viên (đã gộp mã trùng tên) tham gia giao đơn đó.
+ * Chưa lọc chi nhánh.
+ */
+function invoices_(q) {
+  var counted = countedStatuses_(), sm = staffMap_(), map = {}, list = [];
+  readData_().forEach(function (r) {
+    var day = r.time.slice(0, 10);
+    if (q.from && day < q.from) return;
+    if (q.to && day > q.to) return;
+    var inv = map[r.hd];
+    if (!inv) {
+      inv = map[r.hd] = { hd: r.hd, time: r.time, branch: r.branch, status: r.status, src: r.src, staff: [], ok: counted.indexOf(r.status.toLowerCase()) >= 0 };
+      list.push(inv);
+    }
+    var name = displayName_(r, sm);
+    if (inv.staff.indexOf(name) < 0) inv.staff.push(name);
+  });
+  return list;
+}
+
+function isCancelled_(status) {
+  var s = String(status).toLowerCase();
+  return s.indexOf('hủy') >= 0 || s.indexOf('huỷ') >= 0;
+}
+
+/**
+ * THUẬT TOÁN: mỗi đơn đã giao = 1 đơn. Nếu có n nhân viên cùng giao thì mỗi người được 1/n đơn
+ * (chia theo đầu người). Tổng điểm của mọi nhân viên = tổng số đơn.
+ * q: {from:'yyyy-MM-dd', to:'yyyy-MM-dd', branch:''}
+ */
+function getStats(q) {
+  ready_();
+  q = q || {};
+  var all = invoices_(q), branches = {};
+  all.forEach(function (i) { branches[i.branch] = 1; });
+  var inv = all.filter(function (i) { return !q.branch || i.branch === q.branch; });
+  var sm = staffMap_(), codesBy = {};
+  Object.keys(sm.map).forEach(function (c) { var n = sm.map[c].name || stripPrefix_(sm.map[c].product, sm.prefix); (codesBy[n] = codesBy[n] || []).push(c); });
+
+  var staff = {}, daily = {}, branchT = {}, hourly = [], weekday = [], i;
+  for (i = 0; i < 24; i++) hourly.push(0);
+  for (i = 0; i < 7; i++) weekday.push(0);
+  var orders = 0, solo = 0, group = 0, cancelled = 0, other = 0;
+
+  inv.forEach(function (o) {
+    if (!o.ok) { if (isCancelled_(o.status)) cancelled++; else other++; return; }
+    if (!o.staff.length) return;
+    var n = o.staff.length, sh = 1 / n;
+    orders++; if (n === 1) solo++; else group++;
+    var day = o.time.slice(0, 10), hour = parseInt(o.time.slice(11, 13), 10) || 0;
+    var y = +day.slice(0, 4), m = +day.slice(5, 7), d = +day.slice(8, 10);
+    var wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // 0 = Thứ 2
+    hourly[hour]++; weekday[wd]++;
+    var dy = daily[day] || (daily[day] = { day: day, total: 0, byStaff: {} });
+    dy.total++;
+    var bt = branchT[o.branch] || (branchT[o.branch] = { branch: o.branch, orders: 0, byStaff: {} });
+    bt.orders++;
+    o.staff.forEach(function (name) {
+      var s = staff[name] || (staff[name] = { name: name, share: 0, orders: 0, solo: 0, group: 0, branches: {}, codes: codesBy[name] || [] });
+      s.share += sh; s.orders++;
+      if (n === 1) s.solo++; else s.group++;
+      var b = s.branches[o.branch] || (s.branches[o.branch] = { share: 0, orders: 0 });
+      b.share += sh; b.orders++;
+      dy.byStaff[name] = (dy.byStaff[name] || 0) + sh;
+      bt.byStaff[name] = (bt.byStaff[name] || 0) + sh;
+    });
+  });
+
+  var staffArr = Object.keys(staff).map(function (k) {
+    var s = staff[k];
+    Object.keys(s.branches).forEach(function (b) { s.branches[b].share = round2_(s.branches[b].share); });
+    s.share = round2_(s.share);
+    return s;
+  }).sort(function (a, b) { return b.share - a.share || b.orders - a.orders || a.name.localeCompare(b.name); });
+  var dailyArr = Object.keys(daily).sort().map(function (k) {
+    var d = daily[k]; Object.keys(d.byStaff).forEach(function (n) { d.byStaff[n] = round2_(d.byStaff[n]); }); return d;
+  });
+  var branchArr = Object.keys(branchT).map(function (k) {
+    var b = branchT[k]; Object.keys(b.byStaff).forEach(function (n) { b.byStaff[n] = round2_(b.byStaff[n]); }); return b;
+  }).sort(function (a, b) { return b.orders - a.orders; });
+
+  return {
+    staff: staffArr, daily: dailyArr, byBranch: branchArr, hourly: hourly, weekday: weekday,
+    branches: Object.keys(branches).sort(),
+    orders: orders, solo: solo, group: group, cancelled: cancelled, other: other,
+    lastSync: PropertiesService.getScriptProperties().getProperty('LAST_SYNC') || '', serverTime: now_()
+  };
+}
+
+/**
+ * Lịch sử giao theo đơn. q: {from,to,branch,staff,limit}
+ * Mỗi dòng: thời gian, mã HĐ, đơn vị (chi nhánh), danh sách nhân viên giao, phần chia mỗi người.
+ */
+function getHistory(q) {
+  ready_();
+  q = q || {};
+  var out = [];
+  invoices_(q).forEach(function (o) {
+    if (q.branch && o.branch !== q.branch) return;
+    if (q.staff && o.staff.indexOf(q.staff) < 0) return;
+    if (!o.staff.length) return;
+    out.push({ time: o.time, hd: o.hd, branch: o.branch, staff: o.staff, n: o.staff.length, share: round2_(1 / o.staff.length), status: o.status, counted: o.ok, src: o.src });
+  });
+  out.sort(function (a, b) { return a.time < b.time ? 1 : (a.time > b.time ? -1 : 0); });
+  return out.slice(0, Math.min(Number(q.limit) || 3000, 6000));
+}
+

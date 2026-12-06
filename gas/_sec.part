@@ -1,0 +1,110 @@
+/* ============================= BẢO MẬT =========================== */
+
+function hash_(s) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'ondia|' + s));
+}
+
+/** Bắt buộc có mật khẩu quản trị. Sai quá 5 lần sẽ bị khoá 5 phút. */
+function requireAdmin_(pwd) {
+  var h = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
+  if (!h) throw new Error('Chưa đặt mật khẩu quản trị. Hãy tạo mật khẩu trước.');
+  var cache = CacheService.getScriptCache();
+  var fails = Number(cache.get('PWD_FAIL') || 0);
+  if (fails >= 5) throw new Error('Nhập sai quá nhiều lần. Thử lại sau 5 phút.');
+  if (!pwd || hash_(String(pwd)) !== h) {
+    cache.put('PWD_FAIL', String(fails + 1), 300);
+    throw new Error('Sai mật khẩu.');
+  }
+  if (fails) cache.remove('PWD_FAIL');
+}
+
+/** Tạo mật khẩu lần đầu (khi chưa có) hoặc đổi mật khẩu (cần mật khẩu cũ). */
+function setPassword(oldPwd, newPwd) {
+  if (!newPwd || String(newPwd).length < 4) throw new Error('Mật khẩu tối thiểu 4 ký tự.');
+  var p = PropertiesService.getScriptProperties();
+  if (p.getProperty('ADMIN_PIN')) requireAdmin_(oldPwd);
+  p.setProperty('ADMIN_PIN', hash_(String(newPwd)));
+  log_('MATKHAU', p.getProperty('ADMIN_PIN') ? 'Đặt / đổi mật khẩu quản trị' : '');
+  return true;
+}
+
+/** Kiểm tra mật khẩu để vào Cài đặt. */
+function checkPin(pwd) {
+  requireAdmin_(pwd);
+  return true;
+}
+
+/* ============================ BOOTSTRAP ========================== */
+
+var BRAND_KEYS = ['APP_TITLE', 'APP_SUBTITLE', 'COMPANY_NAME', 'LOGO_BIG', 'LOGO_SMALL',
+  'TITLE_OVERVIEW', 'TITLE_STAFF', 'TITLE_CHARTS', 'TITLE_HISTORY', 'TITLE_REPORT',
+  'REPORT_TITLE', 'REPORT_SUBTITLE', 'REPORT_ADDRESS', 'REPORT_AUTHOR', 'REPORT_AUTHOR_ROLE',
+  'REPORT_APPROVER', 'REPORT_APPROVER_ROLE', 'REPORT_INTRO', 'REPORT_NOTE', 'REPORT_FOOTER',
+  'REPORT_SECTIONS', 'REPORT_HISTORY_MAX'];
+
+/** Dữ liệu công khai cho trang chính (không chứa thông tin bí mật). */
+function getBootstrap() {
+  ready_();
+  var p = PropertiesService.getScriptProperties(), cfg = getCfg_(), pub = {};
+  BRAND_KEYS.forEach(function (k) { pub[k] = cfg[k] === undefined ? '' : cfg[k]; });
+  pub.COUNT_STATUS = cfg.COUNT_STATUS;
+  return {
+    cfg: pub,
+    hasPwd: !!p.getProperty('ADMIN_PIN'),
+    kvConfigured: !!(kvCred_('retailer') && kvCred_('clientId') && kvCred_('clientSecret')),
+    lastSync: p.getProperty('LAST_SYNC') || '',
+    now: now_()
+  };
+}
+
+/** Dữ liệu trang Cài đặt – chỉ trả khi đúng mật khẩu. */
+function getSettingsData(pwd) {
+  requireAdmin_(pwd);
+  var p = PropertiesService.getScriptProperties();
+  return {
+    cfg: getCfg_(),
+    staff: readStaff_(),
+    kvRetailer: kvCred_('retailer'),
+    kvConfigured: !!(kvCred_('retailer') && kvCred_('clientId') && kvCred_('clientSecret')),
+    lastSync: p.getProperty('LAST_SYNC') || '',
+    lastSyncMsg: p.getProperty('LAST_SYNC_MSG') || '',
+    triggerOn: hasTrigger_(),
+    t11Rows: countSource_('T11'),
+    sheetUrl: ss_().getUrl(),
+    now: now_()
+  };
+}
+
+/** Lưu tiêu đề, logo, nội dung báo cáo PDF. */
+function saveBranding(pwd, obj) {
+  requireAdmin_(pwd);
+  obj = obj || {};
+  BRAND_KEYS.forEach(function (k) {
+    if (obj[k] === undefined) return;
+    var v = String(obj[k]);
+    if (k === 'LOGO_BIG' || k === 'LOGO_SMALL') {
+      if (v && v.indexOf('data:image/') !== 0) throw new Error('Logo phải là ảnh.');
+      if (v.length > 46000) throw new Error('Logo quá lớn (tối đa ~34KB sau khi nén). Chọn ảnh nhỏ hơn.');
+    } else if (v.length > 2000) {
+      throw new Error('Nội dung "' + k + '" quá dài.');
+    }
+    setCfg_(k, v);
+  });
+  log_('THUONGHIEU', 'Cập nhật thương hiệu / nội dung báo cáo');
+  return getCfg_();
+}
+
+/** Lưu PDF vào Google Drive và tạo liên kết chia sẻ (ai có link đều xem được). */
+function savePdfToDrive(pwd, base64, filename) {
+  requireAdmin_(pwd);
+  var name = String(filename || 'bao-cao-giao-hang.pdf').replace(/[\\\/:*?"<>|]+/g, '-').slice(0, 120);
+  if (!/\.pdf$/i.test(name)) name += '.pdf';
+  var blob = Utilities.newBlob(Utilities.base64Decode(base64), 'application/pdf', name);
+  var folderName = 'Ondia - Báo cáo giao hàng', it = DriveApp.getFoldersByName(folderName);
+  var folder = it.hasNext() ? it.next() : DriveApp.createFolder(folderName);
+  var f = folder.createFile(blob);
+  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  log_('PDF', 'Lưu báo cáo ' + name + ' lên Drive');
+  return { url: f.getUrl(), id: f.getId(), name: name };
+}
+
